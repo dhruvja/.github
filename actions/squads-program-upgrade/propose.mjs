@@ -117,6 +117,8 @@ function verifyIxs() {
     "--compute-unit-price", "0",
   ];
   if (process.env.MOUNT_PATH) args.push("--mount-path", process.env.MOUNT_PATH);
+  const cargoArgs = (process.env.CARGO_ARGS ?? "").split(/\s+/).filter(Boolean);
+  if (cargoArgs.length > 0) args.push("--", ...cargoArgs);
 
   const exported = execFileSync("solana-verify", args, { encoding: "utf8" })
     .split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop();
