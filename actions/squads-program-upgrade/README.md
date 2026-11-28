@@ -60,6 +60,8 @@ jobs:
 
 See [`action.yml`](action.yml) for every input and output. Start each new setup with `dry-run: true`: it builds, uploads and simulates, then closes the buffer.
 
+A program whose cluster-specific build is a Cargo feature (for example a `declare_id!` behind `devnet`) passes it with `cargo-args: --features devnet`; the same arguments go into the verify PDA.
+
 ## Approving and managing the multisig (devnet)
 
 On mainnet, members approve in the [Squads app](https://app.squads.so). Devnet has no app, so this folder ships a web page and two command-line tools, all signing **with the member's own key**:

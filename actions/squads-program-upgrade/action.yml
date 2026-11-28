@@ -26,6 +26,11 @@ inputs:
   mount-path:
     description: Path to the program workspace, relative to the repository root.
     default: ""
+  cargo-args:
+    description: >-
+      Extra space-separated arguments for `cargo build-sbf`, such as
+      `--features devnet`. Also recorded in the otter-verify PDA.
+    default: ""
   solana-version:
     description: Solana CLI release; also selects the solana-verifiable-build image.
     default: v3.1.5
@@ -117,6 +122,7 @@ runs:
       env:
         MOUNT_PATH: ${{ inputs.mount-path }}
         LIBRARY_NAME: ${{ inputs.library-name }}
+        CARGO_ARGS: ${{ inputs.cargo-args }}
         SOLANA_VERSION: ${{ inputs.solana-version }}
         CAPACITY: ${{ steps.preflight.outputs.capacity }}
       run: |
@@ -130,7 +136,9 @@ runs:
         fi
 
         BASE_IMAGE="solanafoundation/solana-verifiable-build:${SOLANA_VERSION#v}"
-        solana-verify build ${MOUNT_PATH:+"$MOUNT_PATH"} --library-name "$LIBRARY_NAME" --base-image "$BASE_IMAGE"
+        read -ra EXTRA <<< "$CARGO_ARGS"
+        solana-verify build ${MOUNT_PATH:+"$MOUNT_PATH"} --library-name "$LIBRARY_NAME" --base-image "$BASE_IMAGE" \
+          ${EXTRA[*]:+-- "${EXTRA[@]}"}
 
         SO="${MOUNT_PATH:-.}/target/deploy/${LIBRARY_NAME}.so"
         SIZE=$(wc -c < "$SO" | tr -d ' ')
@@ -205,6 +213,7 @@ runs:
         REPOSITORY_URL: ${{ inputs.repository-url }}
         LIBRARY_NAME: ${{ inputs.library-name }}
         MOUNT_PATH: ${{ inputs.mount-path }}
+        CARGO_ARGS: ${{ inputs.cargo-args }}
         BASE_IMAGE: ${{ steps.build.outputs.base-image }}
         COMMIT: ${{ steps.build.outputs.commit }}
         PROPOSAL_NAME: ${{ inputs.proposal-name }}
