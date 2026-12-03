@@ -1,0 +1,28 @@
+name: Test Notify Breaking Release
+
+on:
+  pull_request:
+    paths:
+      - "actions/notify-breaking-release/**"
+      - ".github/workflows/notify-breaking-release.yml"
+      - ".github/workflows/test-notify-breaking-release.yml"
+  push:
+    branches: [main]
+    paths:
+      - "actions/notify-breaking-release/**"
+      - ".github/workflows/notify-breaking-release.yml"
+      - ".github/workflows/test-notify-breaking-release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Run unit tests
+        run: node --test actions/notify-breaking-release/parse-breaking.test.mjs

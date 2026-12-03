@@ -1,0 +1,108 @@
+name: Notify Breaking Release on Telegram
+
+on:
+  workflow_call:
+    inputs:
+      product_name:
+        description: Human-readable product name shown in the Telegram announcement.
+        required: true
+        type: string
+      tag:
+        description: Release tag to inspect (defaults to github.event.release.tag_name).
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: Render the Telegram message without posting.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        description: Telegram Bot API token.
+        required: false
+      TELEGRAM_CHAT_ID:
+        description: Target Telegram channel or group chat ID.
+        required: false
+      TELEGRAM_MESSAGE_THREAD_ID:
+        description: Optional Telegram supergroup topic ID.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Post breaking release to Telegram
+    runs-on: ubuntu-latest
+    steps:
+      - name: Load release metadata
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+
+            const eventName = process.env.EVENT_NAME;
+            const inputTag = (process.env.INPUT_TAG || "").trim();
+            const eventPayload = process.env.GITHUB_EVENT_PATH
+              ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
+              : {};
+
+            let release = null;
+            if (
+              eventName === "release" &&
+              eventPayload.release &&
+              (!inputTag || inputTag === eventPayload.release.tag_name)
+            ) {
+              release = eventPayload.release;
+            } else {
+              const tag = inputTag || eventPayload.release?.tag_name;
+              if (!tag) {
+                console.error("No release tag provided and event has no release payload.");
+                process.exit(1);
+              }
+              const raw = execFileSync(
+                "gh",
+                [
+                  "api",
+                  `repos/${process.env.GITHUB_REPOSITORY}/releases/tags/${encodeURIComponent(tag)}`,
+                ],
+                { encoding: "utf8" }
+              );
+              release = JSON.parse(raw);
+            }
+
+            const out = process.env.GITHUB_OUTPUT;
+            const writeOutput = (key, val) => {
+              const str = String(val ?? "");
+              const delim = `EOF_${key}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+              fs.appendFileSync(out, `${key}<<${delim}\n${str}\n${delim}\n`);
+            };
+
+            writeOutput("tag", release.tag_name || "");
+            writeOutput("url", release.html_url || "");
+            writeOutput("body", release.body || "");
+            writeOutput("draft", release.draft ? "true" : "false");
+            writeOutput("prerelease", release.prerelease ? "true" : "false");
+          '
+
+      - name: Notify Telegram if breaking changes exist
+        uses: magicblock-labs/.github/actions/notify-breaking-release@main
+        with:
+          product-name: ${{ inputs.product_name }}
+          release-tag: ${{ steps.release.outputs.tag }}
+          release-url: ${{ steps.release.outputs.url }}
+          release-body: ${{ steps.release.outputs.body }}
+          release-draft: ${{ steps.release.outputs.draft }}
+          release-prerelease: ${{ steps.release.outputs.prerelease }}
+          dry-run: ${{ inputs.dry_run }}
+          telegram-bot-token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          telegram-chat-id: ${{ secrets.TELEGRAM_CHAT_ID }}
+          telegram-message-thread-id: ${{ secrets.TELEGRAM_MESSAGE_THREAD_ID }}

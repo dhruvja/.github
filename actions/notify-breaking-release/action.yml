@@ -1,0 +1,77 @@
+name: Notify Breaking Release on Telegram
+description: >-
+  Parse a GitHub Release body for an explicit "## Breaking Changes" section and
+  post a Telegram announcement when breaking changes are present.
+
+inputs:
+  product-name:
+    description: Human-readable product name shown in the Telegram header.
+    required: true
+  release-tag:
+    description: Release tag name (for example v0.20.0).
+    required: true
+  release-url:
+    description: Public GitHub Release URL.
+    required: true
+  release-body:
+    description: Raw markdown body of the GitHub Release.
+    required: false
+    default: ""
+  release-draft:
+    description: Whether the release is a draft ("true" or "false").
+    required: false
+    default: "false"
+  release-prerelease:
+    description: Whether the release is a pre-release ("true" or "false").
+    required: false
+    default: "false"
+  dry-run:
+    description: Render the Telegram payload without sending it.
+    required: false
+    default: "false"
+  telegram-bot-token:
+    description: Telegram Bot API token (required when dry-run is false and breaking changes exist).
+    required: false
+    default: ""
+  telegram-chat-id:
+    description: Target Telegram chat or channel ID (required when dry-run is false and breaking changes exist).
+    required: false
+    default: ""
+  telegram-message-thread-id:
+    description: Optional Telegram supergroup topic/thread ID.
+    required: false
+    default: ""
+
+outputs:
+  posted:
+    description: Whether a Telegram message was sent ("true" or "false").
+    value: ${{ steps.notify.outputs.posted }}
+  reason:
+    description: Outcome code (sent, dry-run, draft, prerelease, no-breaking-changes).
+    value: ${{ steps.notify.outputs.reason }}
+  message-id:
+    description: Telegram message_id when posted is true.
+    value: ${{ steps.notify.outputs.message_id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Send Telegram breaking release announcement
+      id: notify
+      shell: bash
+      env:
+        PRODUCT_NAME: ${{ inputs.product-name }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_URL: ${{ inputs.release-url }}
+        RELEASE_BODY: ${{ inputs.release-body }}
+        RELEASE_DRAFT: ${{ inputs.release-draft }}
+        RELEASE_PRERELEASE: ${{ inputs.release-prerelease }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        TELEGRAM_BOT_TOKEN: ${{ inputs.telegram-bot-token }}
+        TELEGRAM_CHAT_ID: ${{ inputs.telegram-chat-id }}
+        TELEGRAM_MESSAGE_THREAD_ID: ${{ inputs.telegram-message-thread-id }}
+      run: |
+        if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+          echo "::add-mask::$TELEGRAM_BOT_TOKEN"
+        fi
+        node "${{ github.action_path }}/notify.mjs"
