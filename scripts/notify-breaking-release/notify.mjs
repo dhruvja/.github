@@ -15,12 +15,16 @@ function loadRelease(env = process.env) {
     ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"))
     : {};
 
+  if (eventName === "release" && eventPayload.action && eventPayload.action !== "published") {
+    return { skippedAction: String(eventPayload.action) };
+  }
+
   if (
     eventName === "release" &&
     eventPayload.release &&
     (!inputTag || inputTag === eventPayload.release.tag_name)
   ) {
-    return eventPayload.release;
+    return { release: eventPayload.release };
   }
 
   const tag = inputTag || eventPayload.release?.tag_name;
@@ -38,7 +42,7 @@ function loadRelease(env = process.env) {
     ["api", `repos/${repo}/releases/tags/${encodeURIComponent(tag)}`],
     { encoding: "utf8" }
   );
-  return JSON.parse(raw);
+  return { release: JSON.parse(raw) };
 }
 
 async function main() {
@@ -52,7 +56,16 @@ async function main() {
     throw new Error("PRODUCT_NAME is required");
   }
 
-  const release = loadRelease(process.env);
+  const loaded = loadRelease(process.env);
+  if (loaded.skippedAction) {
+    console.log(`Skipped ${productName}: release action is "${loaded.skippedAction}", not "published".`);
+    appendSummary(
+      `Skipped Telegram post for **${productName}** (release action \`${loaded.skippedAction}\`).`
+    );
+    return;
+  }
+
+  const { release } = loaded;
   const tag = String(release.tag_name || "").trim();
   const releaseUrl = String(release.html_url || "").trim();
   const releaseBody = String(release.body || "");

@@ -16,9 +16,10 @@ const execFileAsync = promisify(execFile);
 const DIR = fileURLToPath(new URL(".", import.meta.url));
 const NOTIFY_SCRIPT = join(DIR, "notify.mjs");
 
-function writeEvent(dir, name, release) {
+function writeEvent(dir, name, release, action) {
   const path = join(dir, `${name}.json`);
-  writeFileSync(path, JSON.stringify({ release }));
+  const payload = action ? { action, release } : { release };
+  writeFileSync(path, JSON.stringify(payload));
   return path;
 }
 
@@ -103,7 +104,36 @@ test("extractBreakingChanges ignores headings inside HTML comments and preserves
   );
 });
 
-test("extractBreakingChanges treats None placeholders with GitHub Full Changelog footer as non-breaking", () => {
+test("extractBreakingChanges leaves HTML comment markers inside inline code alone", () => {
+  const inlineCodeBeforeBreaking = [
+    "## Highlights",
+    "- Parser now skips literal `<!--` markers and `` `<!--` `` spans cleanly.",
+    "",
+    "## Breaking Changes",
+    "- Removed `legacy_crank_pda`.",
+  ].join("\n");
+
+  assert.equal(
+    extractBreakingChanges(inlineCodeBeforeBreaking),
+    "- Removed `legacy_crank_pda`."
+  );
+
+  const inlineCodeAndRealComment = [
+    "## Breaking Changes",
+    "- Literal `<!--` stays intact <!-- real comment stripped --> after comment.",
+    "- Second item.",
+  ].join("\n");
+
+  assert.equal(
+    extractBreakingChanges(inlineCodeAndRealComment),
+    [
+      "- Literal `<!--` stays intact  after comment.",
+      "- Second item.",
+    ].join("\n")
+  );
+});
+
+test("extractBreakingChanges treats None placeholders with GitHub Full Changelog footer or fenced examples as non-breaking", () => {
   const noneWithFooter = [
     "## Breaking Changes",
     "- None",
@@ -111,9 +141,113 @@ test("extractBreakingChanges treats None placeholders with GitHub Full Changelog
     "**Full Changelog**: https://github.com/magicblock-labs/hydra/compare/v0.2.1...v0.2.2",
   ].join("\n");
 
+  const noneWithFencedExample = [
+    "## Breaking Changes",
+    "- None",
+    "",
+    "```ts",
+    "// Example snippet",
+    "const x = 1;",
+    "```",
+  ].join("\n");
+
+  const onlyFencedExample = [
+    "## Breaking Changes",
+    "```bash",
+    "echo example",
+    "```",
+  ].join("\n");
+
+  const realChangeWithFencedExample = [
+    "## Breaking Changes",
+    "- Renamed `sendLegacy` to `send`.",
+    "",
+    "```ts",
+    "await client.send(tx);",
+    "```",
+  ].join("\n");
+
   assert.equal(extractBreakingChanges(noneWithFooter), null);
+  assert.equal(extractBreakingChanges(noneWithFencedExample), null);
+  assert.equal(extractBreakingChanges(onlyFencedExample), null);
+  assert.equal(
+    extractBreakingChanges(realChangeWithFencedExample),
+    [
+      "- Renamed `sendLegacy` to `send`.",
+      "",
+      "```ts",
+      "await client.send(tx);",
+      "```",
+    ].join("\n")
+  );
   assert.equal(extractBreakingChanges("## Breaking Changes\n<!-- placeholder -->\n\n## Changes\n- fix"), null);
   assert.equal(extractBreakingChanges("## Breaking Changes\n\nN/A\n"), null);
+});
+
+test("extractBreakingChanges handles adversarial edge cases (escapes, multi-line inline code, short comments, fences, thematic breaks, multiple sections)", () => {
+  // Escaped comment marker (\<!--) and escaped backslash before inline code (\\`<!--`)
+  assert.equal(
+    extractBreakingChanges("## Highlights\n- Escaped \\<!-- literal.\n\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+  assert.equal(
+    extractBreakingChanges("## Highlights\n- Regex \\\\`<!--` fix.\n\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+
+  // HTML5/CommonMark short comments <!--> and <!--->
+  assert.equal(
+    extractBreakingChanges("<!-->\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+  assert.equal(
+    extractBreakingChanges("<!--->\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+
+  // Multi-line inline code span within a paragraph vs stray unmatched backtick
+  assert.equal(
+    extractBreakingChanges("## Highlights\n- Fixed `foo\n  <!-- bar` handling.\n\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+  assert.equal(
+    extractBreakingChanges("## Highlights\n- Stray unmatched ` backtick\n<!--\n## Breaking Changes\n- Commented out\n-->"),
+    null
+  );
+
+  // Unclosed `<!--` in fence info string and HTML comment before backticks
+  assert.equal(
+    extractBreakingChanges("## Highlights\n```html <!--\n<div>hi</div>\n```\n\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+  assert.equal(
+    extractBreakingChanges("<!-- note --> ```\n## Breaking Changes\n- Removed `legacy_api`."),
+    "- Removed `legacy_api`."
+  );
+
+  // Thematic break before Full Changelog, colon inside bold (**Full Changelog:**), emphasized placeholders
+  assert.equal(
+    extractBreakingChanges("## Breaking Changes\n- None\n\n---\n\n**Full Changelog**: https://github.com/magicblock-labs/hydra/compare/v0.2.1...v0.2.2"),
+    null
+  );
+  assert.equal(
+    extractBreakingChanges("## Breaking Changes\n- None\n\n**Full Changelog:** https://github.com/magicblock-labs/hydra/compare/v0.2.1...v0.2.2"),
+    null
+  );
+  assert.equal(extractBreakingChanges("## Breaking Changes\n_None_"), null);
+  assert.equal(extractBreakingChanges("## Breaking Changes\n**None**"), null);
+
+  // Multiple Breaking Changes sections across packages
+  const multiPkg = [
+    "## Package A",
+    "### Breaking Changes",
+    "- None",
+    "",
+    "## Package B",
+    "### Breaking Changes",
+    "- Removed `oldFn()`.",
+  ].join("\n");
+  assert.equal(extractBreakingChanges(multiPkg), "- Removed `oldFn()`.");
 });
 
 test("formatTelegramMessage escapes excerpt without nested HTML tags and enforces maxLength", () => {
@@ -198,6 +332,32 @@ test("notify.mjs skips non-breaking/draft/prerelease releases and previews on dr
       encoding: "utf8",
     });
     assert.match(readFileSync(preSummary, "utf8"), /pre-release/);
+
+    const editedSummary = join(dir, "edited-summary.md");
+    const editedEvent = writeEvent(
+      dir,
+      "edited",
+      {
+        tag_name: "v0.3.0",
+        html_url: "https://github.com/magicblock-labs/magic-router/releases/tag/v0.3.0",
+        body: "## Breaking Changes\n- Removed `getLegacyRoutes`.",
+        draft: false,
+        prerelease: false,
+      },
+      "edited"
+    );
+    execFileSync(process.execPath, [NOTIFY_SCRIPT], {
+      env: {
+        ...process.env,
+        EVENT_NAME: "release",
+        GITHUB_EVENT_PATH: editedEvent,
+        GITHUB_STEP_SUMMARY: editedSummary,
+        PRODUCT_NAME: "Magic Router",
+        DRY_RUN: "false",
+      },
+      encoding: "utf8",
+    });
+    assert.match(readFileSync(editedSummary, "utf8"), /release action `edited`/);
 
     const drySummary = join(dir, "dry-summary.md");
     const dryEvent = writeEvent(dir, "dry", {
