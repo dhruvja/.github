@@ -3,13 +3,13 @@ name: Test Notify Breaking Release
 on:
   pull_request:
     paths:
-      - "actions/notify-breaking-release/**"
+      - "scripts/notify-breaking-release/**"
       - ".github/workflows/notify-breaking-release.yml"
       - ".github/workflows/test-notify-breaking-release.yml"
   push:
     branches: [main]
     paths:
-      - "actions/notify-breaking-release/**"
+      - "scripts/notify-breaking-release/**"
       - ".github/workflows/notify-breaking-release.yml"
       - ".github/workflows/test-notify-breaking-release.yml"
 
@@ -25,4 +25,4 @@ jobs:
           persist-credentials: false
 
       - name: Run unit tests
-        run: node --test actions/notify-breaking-release/parse-breaking.test.mjs
+        run: node --test scripts/notify-breaking-release/parse-breaking.test.mjs

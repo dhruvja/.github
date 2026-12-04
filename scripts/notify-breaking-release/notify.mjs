@@ -1,12 +1,6 @@
-import { appendFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
 import { extractBreakingChanges, formatTelegramMessage } from "./parse-breaking.mjs";
-
-function setOutput(name, value) {
-  const outputPath = process.env.GITHUB_OUTPUT;
-  if (!outputPath) return;
-  const serialized = String(value ?? "").replace(/\r?\n/g, " ");
-  appendFileSync(outputPath, `${name}=${serialized}\n`);
-}
 
 function appendSummary(markdown) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -14,13 +8,41 @@ function appendSummary(markdown) {
   appendFileSync(summaryPath, `${markdown}\n`);
 }
 
+function loadRelease(env = process.env) {
+  const eventName = (env.EVENT_NAME || "").trim();
+  const inputTag = (env.INPUT_TAG || "").trim();
+  const eventPayload = env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"))
+    : {};
+
+  if (
+    eventName === "release" &&
+    eventPayload.release &&
+    (!inputTag || inputTag === eventPayload.release.tag_name)
+  ) {
+    return eventPayload.release;
+  }
+
+  const tag = inputTag || eventPayload.release?.tag_name;
+  if (!tag) {
+    throw new Error("No release tag provided and event has no release payload.");
+  }
+
+  const repo = (env.GITHUB_REPOSITORY || "").trim();
+  if (!repo) {
+    throw new Error("GITHUB_REPOSITORY is required to look up a release by tag.");
+  }
+
+  const raw = execFileSync(
+    "gh",
+    ["api", `repos/${repo}/releases/tags/${encodeURIComponent(tag)}`],
+    { encoding: "utf8" }
+  );
+  return JSON.parse(raw);
+}
+
 async function main() {
   const productName = (process.env.PRODUCT_NAME || "").trim();
-  const tag = (process.env.RELEASE_TAG || "").trim();
-  const releaseUrl = (process.env.RELEASE_URL || "").trim();
-  const releaseBody = process.env.RELEASE_BODY || "";
-  const isDraft = process.env.RELEASE_DRAFT === "true";
-  const isPrerelease = process.env.RELEASE_PRERELEASE === "true";
   const dryRun = process.env.DRY_RUN === "true";
   const botToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
   const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
@@ -29,37 +51,37 @@ async function main() {
   if (!productName) {
     throw new Error("PRODUCT_NAME is required");
   }
+
+  const release = loadRelease(process.env);
+  const tag = String(release.tag_name || "").trim();
+  const releaseUrl = String(release.html_url || "").trim();
+  const releaseBody = String(release.body || "");
+
   if (!tag) {
-    throw new Error("RELEASE_TAG is required");
+    throw new Error("Release is missing tag_name");
   }
   if (!releaseUrl) {
-    throw new Error("RELEASE_URL is required");
+    throw new Error("Release is missing html_url");
   }
 
-  if (isDraft) {
-    console.log(`Skipping ${productName} ${tag}: release is a draft.`);
+  if (release.draft) {
+    console.log(`Skipped ${productName} ${tag}: draft release.`);
     appendSummary(`Skipped Telegram post for **${productName} ${tag}** (draft release).`);
-    setOutput("posted", "false");
-    setOutput("reason", "draft");
     return;
   }
 
-  if (isPrerelease) {
-    console.log(`Skipping ${productName} ${tag}: release is a pre-release.`);
+  if (release.prerelease) {
+    console.log(`Skipped ${productName} ${tag}: pre-release.`);
     appendSummary(`Skipped Telegram post for **${productName} ${tag}** (pre-release).`);
-    setOutput("posted", "false");
-    setOutput("reason", "prerelease");
     return;
   }
 
-  const breakingMarkdown = extractBreakingChanges(releaseBody);
-  if (!breakingMarkdown) {
-    console.log(`Skipping ${productName} ${tag}: no ## Breaking Changes section found.`);
+  const breakingText = extractBreakingChanges(releaseBody);
+  if (!breakingText) {
+    console.log(`Skipped ${productName} ${tag}: no ## Breaking Changes section.`);
     appendSummary(
       `Skipped Telegram post for **${productName} ${tag}** (no \`## Breaking Changes\` section).`
     );
-    setOutput("posted", "false");
-    setOutput("reason", "no-breaking-changes");
     return;
   }
 
@@ -67,7 +89,7 @@ async function main() {
     productName,
     tag,
     releaseUrl,
-    breakingMarkdown,
+    breakingText,
   });
 
   if (dryRun) {
@@ -82,8 +104,6 @@ async function main() {
         "```",
       ].join("\n")
     );
-    setOutput("posted", "false");
-    setOutput("reason", "dry-run");
     return;
   }
 
@@ -127,9 +147,6 @@ async function main() {
   appendSummary(
     `Posted breaking release announcement for **${productName} ${tag}** to Telegram (message_id \`${messageId}\`).`
   );
-  setOutput("posted", "true");
-  setOutput("reason", "sent");
-  setOutput("message_id", String(messageId));
 }
 
 main().catch((err) => {
