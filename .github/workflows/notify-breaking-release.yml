@@ -1,0 +1,58 @@
+name: Notify Breaking Release on Telegram
+
+on:
+  workflow_call:
+    inputs:
+      product_name:
+        description: Human-readable product name shown in the Telegram announcement.
+        required: true
+        type: string
+      tag:
+        description: Release tag to inspect (defaults to github.event.release.tag_name).
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: Render the Telegram message without posting.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        description: Telegram Bot API token.
+        required: false
+      TELEGRAM_CHAT_ID:
+        description: Target Telegram channel or group chat ID.
+        required: false
+      TELEGRAM_MESSAGE_THREAD_ID:
+        description: Optional Telegram supergroup topic ID.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Post breaking release to Telegram
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout notifier scripts
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: scripts/notify-breaking-release
+          persist-credentials: false
+
+      - name: Notify Telegram if breaking changes exist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          PRODUCT_NAME: ${{ inputs.product_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MESSAGE_THREAD_ID: ${{ secrets.TELEGRAM_MESSAGE_THREAD_ID }}
+        run: node scripts/notify-breaking-release/notify.mjs
